@@ -10,26 +10,38 @@ export async function POST(req: Request, { params }: { params: { id: string, rou
     if (session.length === 0) return NextResponse.json({ error: 'Session not found' }, { status: 404 });
     if (session[0].passphrase !== passphrase) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    // End round
-    await sql`UPDATE rounds SET status = 'ended', ended_at = NOW() WHERE id = ${roundId}`;
+    // Verify round belongs to this session
+    const round = await sql`SELECT id FROM rounds WHERE id = ${roundId} AND session_id = ${id}`;
+    if (round.length === 0) return NextResponse.json({ error: 'Round not found' }, { status: 404 });
 
-    // Apply penalties and update total surplus
+    // End the round atomically: only the request that flips it from active to
+    // ended applies penalties, so a repeat or double-clicked request cannot
+    // penalise twice. Later requests just return the summary.
+    const ended = await sql`
+      UPDATE rounds SET status = 'ended', ended_at = NOW()
+      WHERE id = ${roundId} AND session_id = ${id} AND status = 'active'
+      RETURNING id
+    `;
+
     const playerRounds = await sql`SELECT * FROM player_rounds WHERE round_id = ${roundId}`;
 
-    for (const pr of playerRounds) {
-      let earned = parseFloat(pr.surplus_earned);
-      if (!pr.has_traded) {
-        earned = -parseFloat(pr.secret_value);
+    if (ended.length > 0) {
+      // Apply penalties and update total surplus
+      for (const pr of playerRounds) {
+        let earned = parseFloat(pr.surplus_earned);
+        if (!pr.has_traded) {
+          earned = -parseFloat(pr.secret_value);
+          await sql`
+            UPDATE player_rounds SET surplus_earned = ${earned}
+            WHERE id = ${pr.id}
+          `;
+        }
+
         await sql`
-          UPDATE player_rounds SET surplus_earned = ${earned}
-          WHERE id = ${pr.id}
+          UPDATE players SET total_surplus = total_surplus + ${earned}
+          WHERE id = ${pr.player_id}
         `;
       }
-
-      await sql`
-        UPDATE players SET total_surplus = total_surplus + ${earned}
-        WHERE id = ${pr.player_id}
-      `;
     }
 
     // Get summary
