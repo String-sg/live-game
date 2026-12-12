@@ -13,7 +13,8 @@ export async function hashPassphrase(passphrase: string): Promise<string> {
   return `${salt}:${hash.toString('hex')}`;
 }
 
-export async function verifyPassphrase(passphrase: string, stored: string): Promise<boolean> {
+export async function verifyPassphrase(passphrase: unknown, stored: string): Promise<boolean> {
+  if (typeof passphrase !== 'string' || typeof stored !== 'string') return false;
   const parts = stored.split(':');
   if (parts.length !== 2) return false;
   const [salt, hashHex] = parts;
