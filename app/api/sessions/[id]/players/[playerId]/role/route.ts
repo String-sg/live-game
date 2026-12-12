@@ -9,6 +9,9 @@ export async function GET(req: Request, { params }: { params: { id: string, play
     if (sessionRes.length === 0) return NextResponse.json({ error: 'Session not found' }, { status: 404 });
     const sessionStatus = sessionRes[0].status;
 
+    const playerRes = await sql`SELECT id FROM players WHERE id = ${playerId} AND session_id = ${id}`;
+    if (playerRes.length === 0) return NextResponse.json({ error: 'Player not found in session' }, { status: 404 });
+
     const currentRounds = await sql`
       SELECT * FROM rounds
       WHERE session_id = ${id}
@@ -37,7 +40,7 @@ export async function GET(req: Request, { params }: { params: { id: string, play
       FROM transactions t
       JOIN players p ON t.initiator_id = p.id
       WHERE t.round_id = ${currentRound.id} AND t.partner_id = ${playerId} AND t.status = 'pending'
-      LIMIT 1
+      ORDER BY t.created_at DESC
     `;
 
     const outgoingTx = await sql`
@@ -58,6 +61,7 @@ export async function GET(req: Request, { params }: { params: { id: string, play
       roundStatus: currentRound.status,
       shockDescription: currentRound.shock_description,
       incomingTransaction: incomingTx[0] || null,
+      incomingTransactions: incomingTx.length > 0 ? incomingTx : [],
       outgoingTransaction: outgoingTx[0] || null
     });
   } catch (error: any) {
