@@ -45,6 +45,9 @@ function HomeContent() {
       if (!res.ok) throw new Error(data.error || 'Failed to join');
       localStorage.setItem(`player_${pin}`, data.player.id);
       localStorage.setItem(`playerName_${pin}`, data.player.name);
+      // Auth is the httpOnly pe_tok_<pin> cookie set by the join response. Keep a
+      // Bearer copy only as a same-browser fallback if cookies are blocked.
+      if (data.token) localStorage.setItem(`playerToken_${pin}`, data.token);
       router.push(`/play/${pin}`);
     } catch (e: any) {
       setJoinError(e.message);
