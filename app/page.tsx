@@ -45,6 +45,8 @@ function HomeContent() {
       if (!res.ok) throw new Error(data.error || 'Failed to join');
       localStorage.setItem(`player_${pin}`, data.player.id);
       localStorage.setItem(`playerName_${pin}`, data.player.name);
+      // Private token that proves this browser is this player. Never shown to others.
+      localStorage.setItem(`playerToken_${pin}`, data.token);
       router.push(`/play/${pin}`);
     } catch (e: any) {
       setJoinError(e.message);

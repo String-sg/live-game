@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
 
-interface Player { id: string; name: string; total_surplus: number; }
+interface Player { id: string; name: string; }
 
 interface RoleState {
   sessionStatus: string;
@@ -25,6 +25,8 @@ export default function PlayPage() {
 
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [playerName, setPlayerName] = useState<string>('');
+  const [playerToken, setPlayerToken] = useState<string | null>(null);
+  const [totalSurplus, setTotalSurplus] = useState(0);
   const [state, setState] = useState<RoleState>({
     sessionStatus: 'lobby', role: null, secretValue: null,
     hasTraded: false, surplusEarned: 0, roundNumber: null,
@@ -52,17 +54,32 @@ export default function PlayPage() {
   useEffect(() => {
     const id = localStorage.getItem(`player_${sessionId}`);
     const name = localStorage.getItem(`playerName_${sessionId}`) ?? '';
-    if (id) { setPlayerId(id); setPlayerName(name); }
+    const token = localStorage.getItem(`playerToken_${sessionId}`);
+    // Without its token, an old saved player id is useless: ask them to join again.
+    if (id && token) { setPlayerId(id); setPlayerName(name); setPlayerToken(token); }
   }, [sessionId]);
+
+  function authHeaders(): Record<string, string> {
+    return playerToken ? { Authorization: `Bearer ${playerToken}` } : {};
+  }
 
   /* ── Polling ── */
   const fetchState = useCallback(async (pid: string) => {
     try {
       const [roleRes, playersRes] = await Promise.all([
-        fetch(`/api/sessions/${sessionId}/players/${pid}/role`),
+        fetch(`/api/sessions/${sessionId}/players/${pid}/role`, {
+          headers: playerToken ? { Authorization: `Bearer ${playerToken}` } : {},
+        }),
         fetch(`/api/sessions/${sessionId}/players`),
       ]);
       const [rd, pd] = await Promise.all([roleRes.json(), playersRes.json()]);
+      if (roleRes.status === 401 || roleRes.status === 403) {
+        // Token no longer valid (for example, a game from before this update): rejoin.
+        localStorage.removeItem(`player_${sessionId}`);
+        localStorage.removeItem(`playerToken_${sessionId}`);
+        setPlayerId(null); setPlayerToken(null);
+        return;
+      }
 
       if (rd && !rd.error) {
         // Detect round change → clear transaction form
@@ -71,10 +88,11 @@ export default function PlayPage() {
           prevRoundStatus.current = rd.roundNumber;
         }
         setState(rd);
+        setTotalSurplus(Number(rd.totalSurplus ?? 0));
       }
       if (pd?.players) setAllPlayers(pd.players);
     } catch { /* silent */ }
-  }, [sessionId]);
+  }, [sessionId, playerToken]);
 
   useEffect(() => {
     if (!playerId) return;
@@ -113,8 +131,8 @@ export default function PlayPage() {
     try {
       const res = await fetch(`/api/sessions/${sessionId}/transactions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ initiatorId: playerId, partnerId: selectedPartner, price }),
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ partnerId: selectedPartner, price }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
@@ -132,8 +150,8 @@ export default function PlayPage() {
     try {
       const res = await fetch(`/api/sessions/${sessionId}/transactions/${transactionId}/confirm`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerId, confirmed }),
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ confirmed }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
@@ -229,7 +247,7 @@ export default function PlayPage() {
         <div className="card" style={{ padding: '1rem' }}>
           <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginBottom: '0.25rem' }}>Total Accumulated Surplus</div>
           <div className="font-mono" style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--accent)' }}>
-            ${Number(allPlayers.find(p => p.id === playerId)?.total_surplus ?? 0).toFixed(0)}
+            ${totalSurplus.toFixed(0)}
           </div>
         </div>
 
@@ -338,7 +356,7 @@ export default function PlayPage() {
       )}
 
       {/* Trade form */}
-      {!hasTraded && state.incomingTransactions.length === 0 && !state.outgoingTransaction && (
+      {!hasTraded && !state.outgoingTransaction && (
         <div className="card" style={{ padding: '1.25rem' }}>
           <h3 style={{ fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--muted)', marginBottom: '0.75rem' }}>
             Log a Trade

@@ -1,9 +1,3 @@
-// ─── PIN Generation ──────────────────────────────────────────────────────────
-
-export function generatePin(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
-
 // ─── Role Distribution ───────────────────────────────────────────────────────
 
 export interface RoleAssignment {
