@@ -4,7 +4,7 @@
 -- Sessions: one per game hosted by a teacher
 CREATE TABLE IF NOT EXISTS sessions (
   id          VARCHAR(6)   PRIMARY KEY,
-  passphrase  TEXT         NOT NULL,
+  passphrase  TEXT         NOT NULL, -- scrypt hash (older games: as typed)
   status      VARCHAR(20)  NOT NULL DEFAULT 'lobby'
                            CHECK (status IN ('lobby', 'active', 'ended')),
   round_duration INTEGER   NOT NULL DEFAULT 300,
@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS players (
   session_id   VARCHAR(6)   NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   name         TEXT         NOT NULL,
   total_surplus DECIMAL(10,2) NOT NULL DEFAULT 0,
+  token_hash   TEXT         UNIQUE, -- SHA-256 of the player's private token
   joined_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
@@ -71,3 +72,7 @@ CREATE TABLE IF NOT EXISTS shocks (
   applied_to_round INTEGER,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- At most one running round per game
+CREATE UNIQUE INDEX IF NOT EXISTS rounds_one_active_per_session
+  ON rounds (session_id) WHERE status = 'active';
