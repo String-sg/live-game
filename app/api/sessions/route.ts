@@ -8,12 +8,13 @@ export async function POST(req: Request) {
     if (passphrase.length > 200) return fail(400, 'Passphrase is too long');
     const duration = Number.isInteger(roundDuration) && roundDuration >= 30 && roundDuration <= 3600 ? roundDuration : 300;
 
+    const hash = await hashPassphrase(passphrase);
     // Retry on the rare PIN collision instead of failing the teacher's request.
     for (let attempt = 0; attempt < 5; attempt++) {
       const sessionId = newPin();
       const rows = await sql`
         INSERT INTO sessions (id, passphrase, round_duration)
-        VALUES (${sessionId}, ${hashPassphrase(passphrase)}, ${duration})
+        VALUES (${sessionId}, ${hash}, ${duration})
         ON CONFLICT (id) DO NOTHING
         RETURNING id
       `;

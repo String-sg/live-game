@@ -27,7 +27,7 @@
 
 **Upgrading an existing database:** run each file in `db/migrations/` once, in order, in the
 SQL Editor **before** deploying the code that needs it. `001_player_tokens_and_round_guards.sql`
-adds private player tokens; students already in a game will be asked to join again.
+adds private player tokens; deploy it between classes, because students who joined before it have no token and can only rejoin a game that hasn't started.
 
 ### 2. Local Development
 

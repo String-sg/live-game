@@ -291,3 +291,89 @@ test('the public player list never contains tokens', async () => {
   for (const p of game.players) assert.ok(!text.includes(p.token));
   assert.doesNotMatch(text, /token/i);
 });
+
+async function dbQuery(text, values) {
+  const db = new pg.Client({ connectionString: testDbUrl });
+  await db.connect();
+  try { return (await db.query(text, values)).rows; } finally { await db.end(); }
+}
+
+const propose = (game, from, to, price) =>
+  call('POST', `/api/sessions/${game.pin}/transactions`, { token: from.token, body: { partnerId: to.id, price } });
+
+test('a trade confirmed while the round is ending is never also charged the no-trade penalty', async () => {
+  // Repeated, because a race only shows up some of the time.
+  for (let i = 0; i < 8; i++) {
+    const game = await newGame(['Alice', 'Bob']);
+    const [alice, bob] = game.players;
+    const roundId = await startRound(game);
+    const offer = await propose(game, alice, bob, 90);
+    assert.equal(offer.status, 200, JSON.stringify(offer.data));
+    await Promise.all([
+      call('PUT', `/api/sessions/${game.pin}/transactions/${offer.data.transactionId}/confirm`, { token: bob.token, body: { confirmed: true } }),
+      call('POST', `/api/sessions/${game.pin}/rounds/${roundId}/end`, { body: { passphrase: game.passphrase } }),
+    ]);
+    // Whichever won, each player's total must match their one result for the round.
+    const rows = await dbQuery(`
+      SELECT p.total_surplus, pr.has_traded, pr.surplus_earned, pr.secret_value,
+             EXISTS (SELECT 1 FROM transactions t WHERE t.round_id = pr.round_id AND t.status = 'confirmed') AS traded
+      FROM players p JOIN player_rounds pr ON pr.player_id = p.id WHERE pr.round_id = $1`, [roundId]);
+    for (const r of rows) {
+      assert.equal(r.has_traded, r.traded, 'has_traded matches whether the trade went through');
+      const expected = r.has_traded ? Number(r.surplus_earned) : -Number(r.secret_value);
+      assert.equal(Number(r.total_surplus), expected, JSON.stringify(r));
+    }
+  }
+});
+
+test('an offer you didn’t ask for does not stop you making your own', async () => {
+  const game = await newGame(['Alice', 'Bob', 'Mallory']);
+  const [alice, bob, mallory] = game.players;
+  await startRound(game);
+  assert.equal((await propose(game, mallory, alice, 1)).status, 200);
+  const mine = await propose(game, alice, bob, 90);
+  assert.equal(mine.status, 200, JSON.stringify(mine.data));
+});
+
+test('two offers sent at the same moment leave only one waiting', async () => {
+  const game = await newGame(['Alice', 'Bob', 'Cara']);
+  const [alice, bob, cara] = game.players;
+  await startRound(game);
+  const results = await Promise.all([propose(game, alice, bob, 90), propose(game, alice, cara, 91), propose(game, alice, bob, 92)]);
+  assert.equal(results.filter((r) => r.status === 200).length, 1, JSON.stringify(results.map((r) => r.status)));
+  const rows = await dbQuery("SELECT count(*)::int AS n FROM transactions WHERE session_id = $1 AND status = 'pending'", [game.pin]);
+  assert.equal(rows[0].n, 1);
+});
+
+test('prices must be plain numbers', async () => {
+  const game = await newGame(['Alice', 'Bob']);
+  const [alice, bob] = game.players;
+  await startRound(game);
+  for (const price of [[42], true, '0x10', '', null, -5, 0, 1001, '1e2']) {
+    const res = await propose(game, alice, bob, price);
+    assert.equal(res.status, 400, `price ${JSON.stringify(price)} got ${res.status}`);
+  }
+  assert.equal((await propose(game, alice, bob, '42.50')).status, 200);
+});
+
+test('a confirm must say yes or no', async () => {
+  const game = await newGame(['Alice', 'Bob']);
+  const [alice, bob] = game.players;
+  await startRound(game);
+  const offer = await propose(game, alice, bob, 90);
+  const path = `/api/sessions/${game.pin}/transactions/${offer.data.transactionId}/confirm`;
+  assert.equal((await call('PUT', path, { token: bob.token, body: { confirmed: 'yes' } })).status, 400);
+  const rows = await dbQuery('SELECT status FROM transactions WHERE id = $1', [offer.data.transactionId]);
+  assert.equal(rows[0].status, 'pending', 'a malformed answer does not decline the offer');
+});
+
+test('the teacher dashboard works with passphrases that have spaces at the ends or non-English letters', async () => {
+  for (const passphrase of ['  spaced out  ', 'café 先生 🍎']) {
+    const created = await call('POST', '/api/sessions', { body: { passphrase } });
+    const pin = created.data.sessionId;
+    const asTeacher = await call('GET', `/api/sessions/${pin}/transactions`, { passphrase: encodeURIComponent(passphrase) });
+    assert.equal(asTeacher.status, 200, `${JSON.stringify(passphrase)} got ${asTeacher.status}`);
+    const trimmed = await call('GET', `/api/sessions/${pin}/transactions`, { passphrase: encodeURIComponent(passphrase.trim()) });
+    if (passphrase !== passphrase.trim()) assert.equal(trimmed.status, 401);
+  }
+});

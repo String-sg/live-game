@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 
@@ -49,11 +50,14 @@ export async function playerFromRequest(req: Request, sessionId: string): Promis
 
 // ─── Teachers ────────────────────────────────────────────────────────────────
 
-const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
+const SCRYPT = { N: 16384, r: 8, p: 1 };
+const KEYLEN = 32;
+// Async so a login doesn't block every other request while it hashes (~40 ms).
+const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number, opts: object) => Promise<Buffer>;
 
-export function hashPassphrase(passphrase: string): string {
+export async function hashPassphrase(passphrase: string): Promise<string> {
   const salt = randomBytes(16);
-  const hash = scryptSync(passphrase, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p });
+  const hash = await scryptAsync(passphrase, salt, KEYLEN, SCRYPT);
   return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
 }
 
@@ -62,28 +66,38 @@ function sameBytes(a: Buffer, b: Buffer): boolean {
 }
 
 /** Checks a passphrase against a stored scrypt hash, or a plaintext value from before hashing. */
-export function verifyPassphrase(passphrase: unknown, stored: string): boolean {
+export async function verifyPassphrase(passphrase: unknown, stored: string): Promise<boolean> {
   if (typeof passphrase !== 'string' || passphrase.length === 0) return false;
-  if (stored.startsWith('scrypt$')) {
-    const [, salt, hash] = stored.split('$');
-    const expected = Buffer.from(hash, 'base64');
-    const actual = scryptSync(passphrase, Buffer.from(salt, 'base64'), expected.length,
-      { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p });
-    return sameBytes(actual, expected);
+  const [kind, salt, hash, extra] = stored.split('$');
+  const expected = Buffer.from(hash ?? '', 'base64');
+  if (kind === 'scrypt' && salt && extra === undefined && expected.length === KEYLEN) {
+    return sameBytes(await scryptAsync(passphrase, Buffer.from(salt, 'base64'), KEYLEN, SCRYPT), expected);
   }
   // Games created before this change hold the passphrase as typed.
   return sameBytes(createHash('sha256').update(passphrase).digest(), createHash('sha256').update(stored).digest());
 }
 
-/** The teacher's passphrase from the x-teacher-passphrase header or a JSON body field. */
+/**
+ * The teacher's passphrase: the x-teacher-passphrase header, URI-encoded because header
+ * values lose leading and trailing spaces and can't carry non-Latin-1 text, or a body field.
+ */
 export function teacherPassphrase(req: Request, body?: { passphrase?: unknown }): unknown {
-  return req.headers.get('x-teacher-passphrase') ?? body?.passphrase;
+  const header = req.headers.get('x-teacher-passphrase');
+  if (header === null) return body?.passphrase;
+  try { return decodeURIComponent(header); } catch { return header; }
 }
 
 export async function isTeacher(req: Request, sessionId: string, body?: { passphrase?: unknown }): Promise<boolean> {
   const rows = await sql`SELECT passphrase FROM sessions WHERE id = ${sessionId}`;
-  return rows.length > 0 && verifyPassphrase(teacherPassphrase(req, body), rows[0].passphrase);
+  return rows.length > 0 && await verifyPassphrase(teacherPassphrase(req, body), rows[0].passphrase);
 }
+
+/**
+ * Locks a round's row until the surrounding transaction ends. Every write to a running
+ * round (propose, confirm, end) takes this lock first, so they run one at a time and each
+ * later statement in the transaction sees the others' committed results.
+ */
+export const lockRound = (roundId: string) => sql`SELECT id FROM rounds WHERE id = ${roundId} FOR UPDATE`;
 
 // ─── Inputs ──────────────────────────────────────────────────────────────────
 

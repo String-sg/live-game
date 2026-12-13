@@ -356,7 +356,7 @@ export default function PlayPage() {
       )}
 
       {/* Trade form */}
-      {!hasTraded && state.incomingTransactions.length === 0 && !state.outgoingTransaction && (
+      {!hasTraded && !state.outgoingTransaction && (
         <div className="card" style={{ padding: '1.25rem' }}>
           <h3 style={{ fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--muted)', marginBottom: '0.75rem' }}>
             Log a Trade

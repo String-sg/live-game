@@ -65,11 +65,13 @@ export default function TeacherPage() {
 
   /* ── Polling ── */
   const fetchData = useCallback(async (pp: string) => {
+    // Encoded so passphrases with spaces at either end or non-English letters survive as a header.
+    const headers = { 'x-teacher-passphrase': encodeURIComponent(pp) };
     try {
       const [sessionRes, playersRes, txRes] = await Promise.all([
-        fetch(`/api/sessions/${sessionId}`, { headers: { 'x-teacher-passphrase': pp } }),
-        fetch(`/api/sessions/${sessionId}/players`, { headers: { 'x-teacher-passphrase': pp } }),
-        fetch(`/api/sessions/${sessionId}/transactions`, { headers: { 'x-teacher-passphrase': pp } }),
+        fetch(`/api/sessions/${sessionId}`, { headers }),
+        fetch(`/api/sessions/${sessionId}/players`, { headers }),
+        fetch(`/api/sessions/${sessionId}/transactions`, { headers }),
       ]);
       if (txRes.status === 401) {
         // Wrong passphrase: go back to the login box instead of showing a half-empty dashboard.
