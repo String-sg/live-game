@@ -21,6 +21,8 @@ test('a class plays a round, and copying a player id does not open their screen'
   }
   const alice = await joinAs('Alice');
   const bob = await joinAs('Bob');
+  // Joining is only open before the first round, so Mallory joins now.
+  const mallory = await joinAs('Mallory');
 
   await teacher.getByRole('button', { name: /Start Round 1/ }).click();
   await expect(alice.page.getByText(/Willingness to/)).toBeVisible({ timeout: 15_000 });
@@ -36,9 +38,8 @@ test('a class plays a round, and copying a player id does not open their screen'
   await expect(bob.page.getByText('Trade Complete!')).toBeVisible({ timeout: 15_000 });
   await expect(alice.page.getByText('Trade Complete!')).toBeVisible({ timeout: 15_000 });
 
-  // Mallory joins properly, then swaps in Alice's player id (visible to everyone in the
+  // Mallory, a real player, swaps in Alice's player id (visible to everyone in the
   // public player list) while keeping her own token, and reloads.
-  const mallory = await joinAs('Mallory');
   const list = await (await mallory.page.request.get(`/api/sessions/${pin}/players`)).json();
   const aliceId = list.players.find((p) => p.name === 'Alice').id;
   expect(JSON.stringify(list)).not.toMatch(/secret_value|role|token/);
