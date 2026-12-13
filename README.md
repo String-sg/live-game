@@ -25,6 +25,10 @@
 3. Paste and run the contents of `db/schema.sql`
 4. Copy your **Connection String** from `Connection Details`
 
+**Upgrading an existing database:** run each file in `db/migrations/` once, in order, in the
+SQL Editor **before** deploying the code that needs it. `001_player_tokens_and_round_guards.sql`
+adds private player tokens; students already in a game will be asked to join again.
+
 ### 2. Local Development
 
 ```bash
@@ -44,6 +48,17 @@ npx vercel
 ```
 
 Or connect your GitHub repo to Vercel for automatic deploys.
+
+### 4. End-to-end tests
+
+The tests run the production build against a real Postgres 16 and try to act as other
+players and other teachers. They need a local Postgres you can create databases in.
+
+```bash
+E2E_PG_URL=postgresql://postgres@127.0.0.1:5432/postgres npm run build && npm run test:e2e
+```
+
+`npm run test:e2e:api` runs only the API tests (no browser needed). CI runs both on every pull request.
 
 ---
 

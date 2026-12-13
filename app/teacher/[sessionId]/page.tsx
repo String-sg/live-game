@@ -67,10 +67,17 @@ export default function TeacherPage() {
   const fetchData = useCallback(async (pp: string) => {
     try {
       const [sessionRes, playersRes, txRes] = await Promise.all([
-        fetch(`/api/sessions/${sessionId}`),
-        fetch(`/api/sessions/${sessionId}/players`),
-        fetch(`/api/sessions/${sessionId}/transactions`),
+        fetch(`/api/sessions/${sessionId}`, { headers: { 'x-teacher-passphrase': pp } }),
+        fetch(`/api/sessions/${sessionId}/players`, { headers: { 'x-teacher-passphrase': pp } }),
+        fetch(`/api/sessions/${sessionId}/transactions`, { headers: { 'x-teacher-passphrase': pp } }),
       ]);
+      if (txRes.status === 401) {
+        // Wrong passphrase: go back to the login box instead of showing a half-empty dashboard.
+        sessionStorage.removeItem(`pp_${sessionId}`);
+        setPassphrase('');
+        setPpError('That passphrase is not right for this game');
+        return;
+      }
       const [sd, pd, td] = await Promise.all([
         sessionRes.json(), playersRes.json(), txRes.json(),
       ]);

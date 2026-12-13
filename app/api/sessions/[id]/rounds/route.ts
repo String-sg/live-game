@@ -1,18 +1,19 @@
-import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { fail, isPin, isTeacher, ok, readJson, serverError } from '@/lib/auth';
 import { distributeRoles } from '@/lib/game';
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params;
-    const { passphrase } = await req.json();
+    if (!isPin(id)) return fail(404, 'Session not found');
+    const body = await readJson(req);
 
-    const session = await sql`SELECT * FROM sessions WHERE id = ${id}`;
-    if (session.length === 0) return NextResponse.json({ error: 'Session not found' }, { status: 404 });
-    if (session[0].passphrase !== passphrase) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const session = await sql`SELECT id FROM sessions WHERE id = ${id}`;
+    if (session.length === 0) return fail(404, 'Session not found');
+    if (!(await isTeacher(req, id, body))) return fail(401, 'Unauthorized');
 
-    // Update session status to active
-    await sql`UPDATE sessions SET status = 'active' WHERE id = ${id}`;
+    const active = await sql`SELECT id FROM rounds WHERE session_id = ${id} AND status = 'active'`;
+    if (active.length > 0) return fail(409, 'End the current round before starting another');
 
     // Get current round number
     const rounds = await sql`SELECT COUNT(*) as count FROM rounds WHERE session_id = ${id}`;
@@ -28,13 +29,22 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     const supplyShift = shocks.filter(s => s.type === 'supply').reduce((acc, s) => acc + parseFloat(s.price_shift), 0);
     const demandShift = shocks.filter(s => s.type === 'demand').reduce((acc, s) => acc + parseFloat(s.price_shift), 0);
 
-    // Create new round
-    const newRounds = await sql`
-      INSERT INTO rounds (session_id, round_number, shock_description)
-      VALUES (${id}, ${nextRoundNumber}, ${shock?.description || null})
-      RETURNING id
-    `;
-    const roundId = newRounds[0].id;
+    // Create new round. The rounds_one_active_per_session index also stops a second
+    // active round if two start requests race past the check above.
+    let roundId: string;
+    try {
+      const newRounds = await sql`
+        INSERT INTO rounds (session_id, round_number, shock_description)
+        VALUES (${id}, ${nextRoundNumber}, ${shock?.description || null})
+        RETURNING id
+      `;
+      roundId = newRounds[0].id;
+    } catch (error: any) {
+      if (error?.code === '23505') return fail(409, 'End the current round before starting another');
+      throw error;
+    }
+
+    await sql`UPDATE sessions SET status = 'active' WHERE id = ${id}`;
 
     // Mark shocks as applied
     if (shocks.length > 0) {
@@ -57,8 +67,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       `;
     }
 
-    return NextResponse.json({ roundId });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return ok({ roundId });
+  } catch (error) {
+    return serverError(error);
   }
 }
