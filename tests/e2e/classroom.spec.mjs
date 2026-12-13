@@ -33,7 +33,8 @@ test('a class plays a round, and copying a player id does not open their screen'
   await expect(alice.page.getByText(/Waiting for Bob to confirm/)).toBeVisible({ timeout: 15_000 });
 
   await bob.page.getByRole('button', { name: /Accept/ }).click({ timeout: 15_000 });
-  await expect(bob.page.getByText(/Trade confirmed/)).toBeVisible({ timeout: 15_000 });
+  await expect(bob.page.getByText('Trade Complete!')).toBeVisible({ timeout: 15_000 });
+  await expect(alice.page.getByText('Trade Complete!')).toBeVisible({ timeout: 15_000 });
 
   // Mallory joins properly, then swaps in Alice's player id (visible to everyone in the
   // public player list) while keeping her own token, and reloads.
